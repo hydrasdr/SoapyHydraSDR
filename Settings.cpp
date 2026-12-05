@@ -178,10 +178,10 @@ void SoapyHydraSDR::setGainMode(const int direction, const size_t channel, const
 {
     agcMode = automatic;
 
-    hydrasdr_set_lna_agc(dev, agcMode?1:0);
-    hydrasdr_set_mixer_agc(dev, agcMode?1:0);
+	hydrasdr_set_gain(dev, HYDRASDR_GAIN_TYPE_LNA_AGC, agcMode ? 1 : 0);
+	hydrasdr_set_gain(dev, HYDRASDR_GAIN_TYPE_MIXER_AGC, agcMode ? 1 : 0);
 
-    SoapySDR_logf(SOAPY_SDR_DEBUG, "Setting AGC: %s", automatic ? "Automatic" : "Manual");
+	SoapySDR_logf(SOAPY_SDR_DEBUG, "Setting AGC: %s", automatic ? "Automatic" : "Manual");
 }
 
 bool SoapyHydraSDR::getGainMode(const int direction, const size_t channel) const
@@ -201,17 +201,17 @@ void SoapyHydraSDR::setGain(const int direction, const size_t channel, const std
     if (name == "LNA")
     {
         lnaGain = uint8_t(value);
-        hydrasdr_set_lna_gain(dev, lnaGain);
+        hydrasdr_set_gain(dev, HYDRASDR_GAIN_TYPE_LNA, lnaGain);
     }
     else if (name == "MIX")
     {
         mixerGain = uint8_t(value);
-        hydrasdr_set_mixer_gain(dev, mixerGain);
+        hydrasdr_set_gain(dev, HYDRASDR_GAIN_TYPE_MIXER, mixerGain);
     }
     else if (name == "VGA")
     {
         vgaGain = uint8_t(value);
-        hydrasdr_set_vga_gain(dev, vgaGain);
+        hydrasdr_set_gain(dev, HYDRASDR_GAIN_TYPE_VGA, vgaGain);
     }
 }
 
