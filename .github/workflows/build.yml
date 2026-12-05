@@ -20,6 +20,8 @@ env:
   PACKAGE_NAME: "soapyhydrasdr"
   MAINTAINER: "Benjamin Vernoux <bvernoux@hydrasdr.com>"
   HOMEPAGE: "https://hydrasdr.com"
+  # Last SoapySDR master commit with ABI 0.8-3 (master is ABI 0.9 since 0.9.0)
+  SOAPYSDR_REF: "b56bcd763ba753aa947a3e4dd52cbb46884d1e51"
 
 jobs:
   # Extract version once and share across all jobs
@@ -29,7 +31,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       hydrasdr_host_version: ${{ steps.hydrasdr_host_version.outputs.version }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Extract SoapyHydraSDR version
       id: version
       run: |
@@ -58,7 +60,7 @@ jobs:
             name: "Ubuntu-24.04-LTS-Noble-Numbat"
             platform: "linux"
             create_deb: true
-          - os: macos-14
+          - os: macos-15
             name: "macOS-ARM64"
             platform: "macos"
             arch: "arm64"
@@ -70,11 +72,11 @@ jobs:
     name: ${{ matrix.name }}
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     # === Download and Build LibHydraSDR from Source ===
     - name: Download hydrasdr-host source
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         repository: hydrasdr/hydrasdr-host
         ref: ${{ needs.extract-version.outputs.hydrasdr_host_version }}
@@ -105,6 +107,7 @@ jobs:
         echo "Building SoapySDR from source for ABI 0.8-3 compatibility..."
         git clone https://github.com/pothosware/SoapySDR.git /tmp/SoapySDR
         cd /tmp/SoapySDR
+        git checkout "$SOAPYSDR_REF"
         mkdir build && cd build
         cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
         make -j$(nproc)
@@ -128,7 +131,7 @@ jobs:
     # === Windows Dependencies ===
     - name: Setup Windows build tools
       if: matrix.platform == 'windows'
-      uses: microsoft/setup-msbuild@v2
+      uses: microsoft/setup-msbuild@v3
 
     - name: Install Windows dependencies
       if: matrix.platform == 'windows'
@@ -138,8 +141,8 @@ jobs:
         git clone https://github.com/Microsoft/vcpkg.git C:\vcpkg
         C:\vcpkg\bootstrap-vcpkg.bat
         
-        # Install SoapySDR and libusb
-        C:\vcpkg\vcpkg.exe install soapysdr:x64-windows libusb:x64-windows
+        # Install SoapySDR (libhydrasdr uses the libusb release downloaded below)
+        C:\vcpkg\vcpkg.exe install soapysdr:x64-windows
         
         # Set environment for CMake to find vcpkg packages
         echo "CMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake" >> $env:GITHUB_ENV
@@ -148,20 +151,11 @@ jobs:
       if: matrix.platform == 'windows'
       shell: powershell
       run: |
-        # Download dependencies for building libhydrasdr
-        Invoke-WebRequest "https://github.com/libusb/libusb/releases/download/v1.0.23/libusb-1.0.23.7z" -OutFile "libusb.7z"
-        Invoke-WebRequest "https://gcc.gnu.org/pub/pthreads-win32/pthreads-w32-2-9-1-release.zip" -OutFile "pthreads.zip"
-        
-        # Extract libusb
+        # libusb 1.0.30 or later is required for WinUSB RAW_IO in libhydrasdr.
+        # pthreads4w is built from source by the hydrasdr-host CMake.
+        Invoke-WebRequest "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.7z" -OutFile "libusb.7z"
         New-Item -ItemType Directory -Path "deps\libusb" -Force
         7z x libusb.7z -o"deps\libusb"
-        
-        # Extract pthreads
-        Expand-Archive pthreads.zip -DestinationPath "temp" -Force
-        $prebuilt = Get-ChildItem "temp" -Recurse -Directory | Where-Object { $_.Name -eq "Pre-built.2" }
-        New-Item -ItemType Directory -Path "deps\pthreads" -Force
-        Copy-Item "$($prebuilt.FullName)\*" -Destination "deps\pthreads" -Recurse -Force
-        Remove-Item "temp" -Recurse -Force
 
     # === Build LibHydraSDR ===
     - name: Build LibHydraSDR (Linux/macOS)
@@ -245,31 +239,16 @@ jobs:
         Set-Location build
         
         $currentDir = Get-Location
-        $depsLibusb = Join-Path $currentDir "..\..\deps\libusb"
-        $depsPthreads = Join-Path $currentDir "..\..\deps\pthreads"
+        # Forward slashes: hydrasdr-host writes the libusb paths into cmake_install.cmake unescaped
+        $depsLibusb = (Join-Path $currentDir "..\..\deps\libusb") -replace '\\', '/'
         $installPrefix = Join-Path $currentDir "..\..\hydrasdr_host_build\install"
-        
-        cmake .. -G "Visual Studio 17 2022" -A x64 -DCMAKE_INSTALL_PREFIX="$installPrefix" -DLIBUSB_INCLUDE_DIR="$depsLibusb\include\libusb-1.0" -DLIBUSB_LIBRARIES="$depsLibusb\MS64\dll\libusb-1.0.lib" -DTHREADS_PTHREADS_INCLUDE_DIR="$depsPthreads\include" -DTHREADS_PTHREADS_WIN32_LIBRARY="$depsPthreads\lib\x64\pthreadVC2.lib" -DENABLE_SHARED_LIB=ON
-        
+
+        # cmake --install puts hydrasdr.dll and libusb-1.0.dll in bin, hydrasdr.lib in lib
+        cmake .. -G "Visual Studio 17 2022" -A x64 -DCMAKE_INSTALL_PREFIX="$installPrefix" -DLIBUSB_INCLUDE_DIR="$depsLibusb/include" -DLIBUSB_LIBRARIES="$depsLibusb/VS2022/MS64/dll/libusb-1.0.lib" -DLIBUSB_DLL="$depsLibusb/VS2022/MS64/dll/libusb-1.0.dll" -DENABLE_SHARED_LIB=ON
+
         cmake --build . --config Release --parallel
         cmake --install . --config Release
-        
-        Write-Host "Copying runtime dependencies..."
-        $installBinDir = Join-Path $installPrefix "bin"
-        New-Item -ItemType Directory -Path $installBinDir -Force | Out-Null
-        
-        $libusbDll = Join-Path $depsLibusb "MS64\dll\libusb-1.0.dll"
-        $pthreadsDll = Join-Path $depsPthreads "dll\x64\pthreadVC2.dll"
-        
-        if (Test-Path $libusbDll) {
-          Copy-Item $libusbDll $installBinDir -ErrorAction SilentlyContinue
-          Write-Host "Copied libusb-1.0.dll"
-        }
-        if (Test-Path $pthreadsDll) {
-          Copy-Item $pthreadsDll $installBinDir -ErrorAction SilentlyContinue
-          Write-Host "Copied pthreadVC2.dll"
-        }
-        
+
         Write-Host "Verifying LibHydraSDR installation..."
         $libDir = Join-Path $installPrefix "lib"
         $includeDir = Join-Path $installPrefix "include"
@@ -289,11 +268,11 @@ jobs:
         }
         
         Write-Host "Checking for required files..."
-        $expectedLib = Join-Path $installPrefix "bin\hydrasdr.lib"
+        $expectedLib = Join-Path $installPrefix "lib\hydrasdr.lib"
         if (Test-Path $expectedLib) {
-          Write-Host "Found hydrasdr.lib in bin directory - SUCCESS"
+          Write-Host "Found hydrasdr.lib in lib directory - SUCCESS"
         } else {
-          Write-Host "ERROR: hydrasdr.lib not found in bin directory"
+          Write-Host "ERROR: hydrasdr.lib not found in lib directory"
           Write-Host "Available files in install directory:"
           Get-ChildItem $installPrefix -Recurse -Filter "*hydrasdr*" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
           exit 1
@@ -319,7 +298,11 @@ jobs:
           Get-ChildItem $includeDir -Recurse -Filter "*.h" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
           exit 1
         }
-        
+
+        # Get-Item fails the step if libusb-1.0.dll was not installed
+        $libusbDll = Get-Item (Join-Path $installPrefix "bin\libusb-1.0.dll")
+        Write-Host "libusb-1.0.dll version: $($libusbDll.VersionInfo.ProductVersion)"
+
         Write-Host "LibHydraSDR build completed successfully"
 
     # === Build SoapyHydraSDR ===
@@ -350,29 +333,16 @@ jobs:
         Set-Location build
         
         $installPrefix = Resolve-Path "..\hydrasdr_host_build\install"
-        $libhydrasdrLib = Join-Path $installPrefix "bin\hydrasdr.lib"
+        $libhydrasdrLib = Join-Path $installPrefix "lib\hydrasdr.lib"
         $libhydrasdrInclude = Join-Path $installPrefix "include"
-        
+
         Write-Host "Configuring with LibHydraSDR paths:"
         Write-Host "  Install prefix: $installPrefix"
         Write-Host "  Library: $libhydrasdrLib"
         Write-Host "  Include: $libhydrasdrInclude"
         Write-Host "  Library exists: $(Test-Path $libhydrasdrLib)"
         Write-Host "  Include exists: $(Test-Path $libhydrasdrInclude)"
-        
-        # Create a symlink or copy the library to where CMake expects it
-        $expectedLibDir = Join-Path $installPrefix "lib"
-        $expectedLib = Join-Path $expectedLibDir "hydrasdr.lib"
-        
-        if (-not (Test-Path $expectedLibDir)) {
-          New-Item -ItemType Directory -Path $expectedLibDir -Force | Out-Null
-        }
-        
-        if (-not (Test-Path $expectedLib)) {
-          Copy-Item $libhydrasdrLib $expectedLib
-          Write-Host "Copied library to expected location: $expectedLib"
-        }
-        
+
         cmake .. -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="C:\vcpkg\scripts\buildsystems\vcpkg.cmake" -DCMAKE_PREFIX_PATH="$installPrefix" -DLIBHYDRASDR_ROOT="$installPrefix"
 
     # === Build ===
@@ -487,7 +457,7 @@ jobs:
         Section: electronics
         Priority: optional
         Architecture: ${ARCH}
-        Depends: libusb-1.0-0 (>= 1.0.20), hydrasdr-host-tools (>= 1.0.0)
+        Depends: libusb-1.0-0 (>= 1.0.20), hydrasdr-host-tools (>= 1.1.0)
         Recommends: soapysdr-tools
         Maintainer: ${{ env.MAINTAINER }}
         Homepage: ${{ env.HOMEPAGE }}
@@ -714,7 +684,7 @@ jobs:
 
     # === Upload ===
     - name: Upload artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}
         path: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}/*
@@ -722,7 +692,7 @@ jobs:
 
     - name: Upload .deb package
       if: matrix.create_deb == true
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}-deb
         path: "${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v*.deb"
@@ -740,14 +710,14 @@ jobs:
           # Ubuntu LTS Versions
           # Note: We build SoapySDR from source to get ABI 0.8-3 compatibility
           # See: https://github.com/hydrasdr/SoapyHydraSDR/issues/7
-          - container: "ubuntu:22.04"
-            name: "Ubuntu-22.04-LTS-Jammy-Jellyfish"
+          - container: "ubuntu:26.04"
+            name: "Ubuntu-26.04-LTS-Resolute-Raccoon"
             pkg_manager: "apt"
             create_deb: true
             build_soapysdr: true
             deps: "build-essential cmake pkg-config libusb-1.0-0-dev git wget curl ca-certificates"
-          - container: "ubuntu:20.04"
-            name: "Ubuntu-20.04-LTS-Focal-Fossa"
+          - container: "ubuntu:22.04"
+            name: "Ubuntu-22.04-LTS-Jammy-Jellyfish"
             pkg_manager: "apt"
             create_deb: true
             build_soapysdr: true
@@ -766,14 +736,26 @@ jobs:
             create_deb: true
             build_soapysdr: true
             deps: "build-essential cmake pkg-config libusb-1.0-0-dev git wget curl ca-certificates"
-          - container: "debian:bullseye"
-            name: "Debian-11-Bullseye"
+
+          # Linux Mint Versions (Ubuntu-based)
+          - container: "linuxmintd/mint22.3-amd64:latest"
+            name: "Linux-Mint-22.3-Zena"
             pkg_manager: "apt"
             create_deb: true
             build_soapysdr: true
             deps: "build-essential cmake pkg-config libusb-1.0-0-dev git wget curl ca-certificates"
-          
-          # Linux Mint Versions (Ubuntu-based)
+          - container: "linuxmintd/mint22.2-amd64:latest"
+            name: "Linux-Mint-22.2-Zara"
+            pkg_manager: "apt"
+            create_deb: true
+            build_soapysdr: true
+            deps: "build-essential cmake pkg-config libusb-1.0-0-dev git wget curl ca-certificates"
+          - container: "linuxmintd/mint22.1-amd64:latest"
+            name: "Linux-Mint-22.1-Xia"
+            pkg_manager: "apt"
+            create_deb: true
+            build_soapysdr: true
+            deps: "build-essential cmake pkg-config libusb-1.0-0-dev git wget curl ca-certificates"
           - container: "linuxmintd/mint22-amd64:latest"
             name: "Linux-Mint-22-Wilma"
             pkg_manager: "apt"
@@ -800,13 +782,13 @@ jobs:
             deps: "build-essential cmake pkg-config libusb-1.0-0-dev git wget curl ca-certificates"
           
           # Fedora Latest Versions
-          - container: "fedora:42"
-            name: "Fedora-42"
+          - container: "fedora:45"
+            name: "Fedora-45"
             pkg_manager: "dnf"
             create_rpm: true
             deps: "gcc gcc-c++ cmake pkg-config libusb1-devel make rpm-build rpmdevtools tar gzip SoapySDR-devel wget ca-certificates chrpath"
-          - container: "fedora:41"
-            name: "Fedora-41"
+          - container: "fedora:44"
+            name: "Fedora-44"
             pkg_manager: "dnf"
             create_rpm: true
             deps: "gcc gcc-c++ cmake pkg-config libusb1-devel make rpm-build rpmdevtools tar gzip SoapySDR-devel wget ca-certificates chrpath"
@@ -819,6 +801,13 @@ jobs:
             deps: "gcc gcc-c++ cmake pkgconfig libusb-1_0-devel make rpm-build tar gzip soapy-sdr-devel wget ca-certificates chrpath"
           
           # Enterprise Linux
+          - container: "almalinux:10"
+            name: "AlmaLinux-10"
+            pkg_manager: "dnf"
+            create_rpm: true
+            deps: "gcc gcc-c++ cmake pkg-config libusb1-devel make epel-release rpm-build rpmdevtools wget ca-certificates chrpath"
+            enable_repos: true
+            allow_erasing: true
           - container: "almalinux:9"
             name: "AlmaLinux-9"
             pkg_manager: "dnf"
@@ -837,11 +826,11 @@ jobs:
     name: ${{ matrix.name }}
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     # === Download and Build LibHydraSDR from Source ===
     - name: Download hydrasdr-host source
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         repository: hydrasdr/hydrasdr-host
         ref: ${{ needs.extract-version.outputs.hydrasdr_host_version }}
@@ -916,6 +905,7 @@ jobs:
         echo "Building SoapySDR from source for ABI 0.8-3 compatibility..."
         git clone https://github.com/pothosware/SoapySDR.git /tmp/SoapySDR
         cd /tmp/SoapySDR
+        git checkout "$SOAPYSDR_REF"
         mkdir build && cd build
         cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
         make -j$(nproc)
@@ -1038,7 +1028,7 @@ jobs:
         Section: electronics
         Priority: optional
         Architecture: ${ARCH}
-        Depends: libusb-1.0-0 (>= 1.0.20), hydrasdr-host-tools (>= 1.0.0)
+        Depends: libusb-1.0-0 (>= 1.0.20), hydrasdr-host-tools (>= 1.1.0)
         Recommends: soapysdr-tools
         Maintainer: ${{ env.MAINTAINER }}
         Homepage: ${{ env.HOMEPAGE }}
@@ -1126,7 +1116,11 @@ jobs:
         
         # Get SoapySDR module directories - support both package and source-built SoapySDR
         # See: https://github.com/hydrasdr/SoapyHydraSDR/issues/7
-        SOAPY_MODULE_DIR="/usr/lib64/SoapySDR/modules0.8"
+        # System module dir follows the ABI of the SoapySDR headers used for the build
+        # (openSUSE Tumbleweed ships SoapySDR 0.9, Fedora/AlmaLinux ship 0.8)
+        SOAPY_ABI=$(sed -n 's/^#define[[:space:]]*SOAPY_SDR_ABI_VERSION[[:space:]]*"\([^"]*\)".*/\1/p' /usr/include/SoapySDR/Version.h)
+        [ -n "$SOAPY_ABI" ] || { echo "ERROR: SOAPY_SDR_ABI_VERSION not found"; exit 1; }
+        SOAPY_MODULE_DIR="/usr/lib64/SoapySDR/modules${SOAPY_ABI}"
         SOAPY_LOCAL_DIR="/usr/local/lib64/SoapySDR/modules0.8-3"
 
         # Create temporary build structure
@@ -1169,10 +1163,10 @@ jobs:
         BuildRequires:  gcc-c++, cmake
         %if 0%{?suse_version}
         BuildRequires:  pkgconfig, libusb-1_0-devel, soapy-sdr-devel
-        Requires:       libusb-1_0-0, soapy-sdr, hydrasdr-host-tools >= 1.0.0
+        Requires:       libusb-1_0-0, soapy-sdr, hydrasdr-host-tools >= 1.1.0
         %else
         BuildRequires:  pkg-config, libusb1-devel, SoapySDR-devel
-        Requires:       libusb1, SoapySDR, hydrasdr-host-tools >= 1.0.0
+        Requires:       libusb1, SoapySDR, hydrasdr-host-tools >= 1.1.0
         %endif
         
         %description
@@ -1187,12 +1181,12 @@ jobs:
         
         %install
         rm -rf %{buildroot}
-        mkdir -p %{buildroot}/usr/lib64/SoapySDR/modules0.8
+        mkdir -p %{buildroot}/usr/lib64/SoapySDR/modules%{soapy_abi}
         mkdir -p %{buildroot}/usr/local/lib64/SoapySDR/modules0.8-3
 
         # Copy SoapySDR module files from temporary install location
-        if [ -d "%{temp_install}/usr/lib64/SoapySDR/modules0.8" ]; then
-          cp -a "%{temp_install}/usr/lib64/SoapySDR/modules0.8"/* %{buildroot}/usr/lib64/SoapySDR/modules0.8/ 2>/dev/null || true
+        if [ -d "%{temp_install}/usr/lib64/SoapySDR/modules%{soapy_abi}" ]; then
+          cp -a "%{temp_install}/usr/lib64/SoapySDR/modules%{soapy_abi}"/* %{buildroot}/usr/lib64/SoapySDR/modules%{soapy_abi}/ 2>/dev/null || true
         fi
         if [ -d "%{temp_install}/usr/local/lib64/SoapySDR/modules0.8-3" ]; then
           cp -a "%{temp_install}/usr/local/lib64/SoapySDR/modules0.8-3"/* %{buildroot}/usr/local/lib64/SoapySDR/modules0.8-3/ 2>/dev/null || true
@@ -1200,7 +1194,7 @@ jobs:
 
         %files
         %defattr(-,root,root,-)
-        /usr/lib64/SoapySDR/modules0.8/*
+        /usr/lib64/SoapySDR/modules%{soapy_abi}/*
         /usr/local/lib64/SoapySDR/modules0.8-3/*
         
         %post
@@ -1231,6 +1225,7 @@ jobs:
             --define "distname ${{ matrix.name }}" \
             --define "hydrasdr_host_version ${{ needs.extract-version.outputs.hydrasdr_host_version }}" \
             --define "temp_install ${TEMP_INSTALL_DIR}" \
+            --define "soapy_abi ${SOAPY_ABI}" \
             --define "__brp_check_rpaths %{nil}" \
             --define "_binaries_in_noarch_packages_terminate_build 0" \
             ${PACKAGE_NAME_FULL}.spec
@@ -1241,6 +1236,7 @@ jobs:
             --define "distname ${{ matrix.name }}" \
             --define "hydrasdr_host_version ${{ needs.extract-version.outputs.hydrasdr_host_version }}" \
             --define "temp_install ${TEMP_INSTALL_DIR}" \
+            --define "soapy_abi ${SOAPY_ABI}" \
             --define "__brp_check_rpaths %{nil}" \
             --define "_binaries_in_noarch_packages_terminate_build 0" \
             ${PACKAGE_NAME_FULL}.spec
@@ -1271,7 +1267,7 @@ jobs:
 
     # === Upload artifacts ===
     - name: Upload artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}
         path: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}/*
@@ -1279,7 +1275,7 @@ jobs:
 
     - name: Upload .deb package
       if: matrix.create_deb == true
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}-deb
         path: "${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v*.deb"
@@ -1321,7 +1317,7 @@ jobs:
 
     - name: Upload .rpm package
       if: matrix.create_rpm == true
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v${{ needs.extract-version.outputs.version }}-rpm
         path: "${{ env.PACKAGE_NAME }}-${{ matrix.name }}-v*.rpm"
@@ -1342,7 +1338,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Download All Builds
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
 
     - name: Create platform-specific archives
       run: |
@@ -1390,7 +1386,7 @@ jobs:
         ls soapyhydrasdr_all/*.{zip,tar.gz} 2>/dev/null || echo "No archive files found"
 
     - name: Upload Full Archive
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: soapyhydrasdr_all
         path: soapyhydrasdr_all/*
@@ -1401,17 +1397,17 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
     - name: Download All Builds
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       
     - name: Create or Update Nightly Release
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        # Delete existing nightly release
-        gh release delete nightly -R ${{github.repository}} --yes || echo "Nightly release doesn't exist"
-        
+        # Delete existing nightly release and its tag (the tag is recreated at this commit)
+        gh release delete nightly -R ${{github.repository}} --yes --cleanup-tag || echo "Nightly release doesn't exist"
+
         # Create fresh nightly release
-        gh release create nightly -R ${{github.repository}} --title "Nightly Build" --notes "Automated nightly build from CI - Built from commit ${{ github.sha }} with LibHydraSDR ${{ needs.extract-version.outputs.hydrasdr_host_version }}" --prerelease
+        gh release create nightly -R ${{github.repository}} --target ${{ github.sha }} --title "Nightly Build" --notes "Automated nightly build from CI - Built from commit ${{ github.sha }} with LibHydraSDR ${{ needs.extract-version.outputs.hydrasdr_host_version }}" --prerelease
         
         # Upload platform-specific archives
         if [ -d "soapyhydrasdr_all" ] && [ "$(ls -A soapyhydrasdr_all)" ]; then
@@ -1436,17 +1432,17 @@ jobs:
 
         **Key Features:**
         - Built with latest LibHydraSDR (${{ needs.extract-version.outputs.hydrasdr_host_version }}) from source
-        - **Built against SoapySDR ABI 0.8-3** for compatibility with source-built SoapySDR
+        - **.deb packages built against SoapySDR ABI 0.8-3** for compatibility with source-built SoapySDR
         - No hardcoded dependencies - always uses latest HydraSDR host libraries
         - Full SoapySDR integration for all compatible applications
         - Multi-platform native packages with automatic dependency management
         - Comprehensive distribution support
         - Module installs to multiple SoapySDR paths for maximum compatibility
 
-        **Important:** For best compatibility, build SoapySDR from source:
+        **Important:** For the .deb packages, build SoapySDR from source at the ABI 0.8-3 commit:
         \`\`\`bash
         git clone https://github.com/pothosware/SoapySDR.git
-        cd SoapySDR && mkdir build && cd build
+        cd SoapySDR && git checkout ${SOAPYSDR_REF} && mkdir build && cd build
         cmake .. && make -j\$(nproc) && sudo make install && sudo ldconfig
         \`\`\`
 

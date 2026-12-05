@@ -6,7 +6,7 @@ Build-Depends:
     debhelper (>= 11.0.0),
     cmake,
     libsoapysdr-dev,
-    libhydrasdr-dev
+    libhydrasdr-dev (>= 1.1.0)
 Standards-Version: 4.5.0
 Homepage: https://github.com/hydrasdr/SoapyHydraSDR
 

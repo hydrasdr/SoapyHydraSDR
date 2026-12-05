@@ -48,13 +48,12 @@ SoapySDRUtil --find
 **Available .deb packages:**
 | Distribution | Package name pattern |
 |--------------|----------------------|
+| Ubuntu 26.04 LTS | `*-Ubuntu-26.04-LTS-Resolute-Raccoon-*.deb` |
 | Ubuntu 24.04 LTS | `*-Ubuntu-24.04-LTS-Noble-Numbat-*.deb` |
 | Ubuntu 22.04 LTS | `*-Ubuntu-22.04-LTS-Jammy-Jellyfish-*.deb` |
-| Ubuntu 20.04 LTS | `*-Ubuntu-20.04-LTS-Focal-Fossa-*.deb` |
 | Debian 13 Trixie | `*-Debian-13-Trixie-*.deb` |
 | Debian 12 Bookworm | `*-Debian-12-Bookworm-*.deb` |
-| Debian 11 Bullseye | `*-Debian-11-Bullseye-*.deb` |
-| Linux Mint 22 | `*-Linux-Mint-22-Wilma-*.deb` |
+| Linux Mint 22.x | `*-Linux-Mint-22*-*.deb` |
 | Linux Mint 21.x | `*-Linux-Mint-21.*-*.deb` |
 
 #### Fedora
@@ -77,7 +76,7 @@ SoapySDRUtil --info
 SoapySDRUtil --find
 ```
 
-**Available Fedora .rpm packages:** `*-Fedora-41-*.rpm`, `*-Fedora-42-*.rpm`
+**Available Fedora .rpm packages:** `*-Fedora-44-*.rpm`, `*-Fedora-45-*.rpm`
 
 #### openSUSE Tumbleweed
 ```bash
@@ -99,7 +98,7 @@ SoapySDRUtil --info
 SoapySDRUtil --find
 ```
 
-#### AlmaLinux 9 / RHEL 9
+#### AlmaLinux 9/10 / RHEL 9/10
 ```bash
 # Step 1: Enable EPEL and install SoapySDR
 sudo dnf install -y epel-release
@@ -108,11 +107,11 @@ sudo dnf install -y SoapySDR SoapySDR-devel
 
 # Step 2: Download and install hydrasdr-host-tools
 # Download the .rpm from: https://github.com/hydrasdr/hydrasdr-host/releases
-sudo dnf install ./hydrasdr-host-tools-AlmaLinux-9-*.rpm
+sudo dnf install ./hydrasdr-host-tools-AlmaLinux-<version>-*.rpm
 
 # Step 3: Download and install soapyhydrasdr
 # Download the .rpm from: https://github.com/hydrasdr/SoapyHydraSDR/releases
-sudo dnf install ./soapyhydrasdr-AlmaLinux-9-*.rpm
+sudo dnf install ./soapyhydrasdr-AlmaLinux-<version>-*.rpm
 
 # Step 4: Reload udev rules and verify
 sudo udevadm control --reload-rules
@@ -243,8 +242,8 @@ Building on Windows requires Visual Studio and vcpkg:
 git clone https://github.com/Microsoft/vcpkg.git C:\vcpkg
 C:\vcpkg\bootstrap-vcpkg.bat
 
-# Install dependencies
-C:\vcpkg\vcpkg.exe install soapysdr:x64-windows libusb:x64-windows
+# Install dependencies (hydrasdr-host downloads libusb 1.0.30 itself)
+C:\vcpkg\vcpkg.exe install soapysdr:x64-windows
 
 # Clone and build libhydrasdr
 git clone https://github.com/hydrasdr/hydrasdr-host.git
@@ -277,10 +276,12 @@ This typically means there's a mismatch between your installed SoapySDR and the 
 
 1. **Build SoapyHydraSDR from source** (see Option 2) - This ensures the module is compiled against your exact SoapySDR version.
 
-2. **Build SoapySDR from source** - If distribution packages cause issues:
+2. **Build SoapySDR from source** - If distribution packages cause issues.
+   The pre-built .deb packages use ABI 0.8-3 (SoapySDR master before 0.9.0):
 ```bash
    git clone https://github.com/pothosware/SoapySDR.git
-   cd SoapySDR && mkdir build && cd build
+   cd SoapySDR && git checkout b56bcd763ba753aa947a3e4dd52cbb46884d1e51
+   mkdir build && cd build
    cmake .. -DCMAKE_BUILD_TYPE=Release
    make -j$(nproc)
    sudo make install

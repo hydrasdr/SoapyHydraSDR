@@ -1,3 +1,10 @@
+soapyhydrasdr (1.1.0-1) unstable; urgency=medium
+
+  * New upstream release 1.1.0
+  * Build-Depends: libhydrasdr-dev (>= 1.1.0) for hydrasdr_set_gain()
+
+ -- Benjamin Vernoux <bvernoux@hydrasdr.com>  Sat, 05 Dec 2026 16:12:30 +0100
+
 soapyhydrasdr (1.0.1-1) unstable; urgency=medium
 
   * New upstream master

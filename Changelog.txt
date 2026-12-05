@@ -1,3 +1,44 @@
+Release 1.1.0 (2026-12-05)
+==========================
+
+- Use hydrasdr_set_gain() instead of the deprecated per-stage gain functions
+  (#11, requires libhydrasdr >= 1.1.0)
+- debian: Build-Depends libhydrasdr-dev (>= 1.1.0), CI packages depend on
+  hydrasdr-host-tools >= 1.1.0
+- Install the module under CMAKE_INSTALL_PREFIX (custom prefix, Flatpak) (#10)
+- debian: package renamed to soapysdr0.8-module-hydrasdr (SoapySDR ABI 0.8,
+  debian 1.0.1-1) (#8)
+- CI: Windows build uses libusb 1.0.30 (WinUSB RAW_IO in libhydrasdr 1.1.4)
+  and the hydrasdr-host install layout (hydrasdr.lib in lib)
+- CI: SoapySDR source build pinned to the last ABI 0.8-3 commit
+  (master is ABI 0.9)
+- CI: RPM module dir follows the SoapySDR ABI (openSUSE Tumbleweed: modules0.9)
+- CI: add Ubuntu 26.04, Linux Mint 22.1/22.2/22.3, Fedora 44/45, AlmaLinux 10
+- CI: remove Ubuntu 20.04, Debian 11, Fedora 41/42 (end of life)
+- CI: macOS ARM64 runner macos-15 (macos-14 removed)
+- CI: actions/checkout v7, upload-artifact v7, download-artifact v8,
+  setup-msbuild v3 (Node.js 24)
+- CI: nightly release tag is recreated at the built commit
+
+Release 1.0.1 (2025-12-20)
+==========================
+
+- Detect the SoapySDR ABI version (0.8 or 0.8-3) and module directory
+- FindLibHYDRASDR: Windows search paths
+- Packages install the module to modules0.8 and modules0.8-3 (#7)
+- CI: SoapySDR built from source (ABI 0.8-3), libhydrasdr built as
+  shared library
+
+Release 1.0.0 (2025-12-10)
+==========================
+
+- CMake: project version, SoapySDR module directory detection,
+  static MSVC runtime on Windows
+- FindLibHYDRASDR moved to cmake/ and fixed (#1)
+- CI: Windows, macOS and Linux builds, .deb/.rpm packages, nightly release
+- debian: packaging updated, version matches CMake (#3, #5)
+- Bias tee setting description no longer mentions SpyVerter
+
 Release 0.1.0 (2025-06-14)
 ==========================
 
